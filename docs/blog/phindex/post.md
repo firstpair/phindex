@@ -109,4 +109,36 @@ A trial on 1.7 million files against 1.6 million took 24 seconds and 1.6 GB of m
 
 Smaller things: `--only` can be repeated to index several new folders in one command, and the first line every run prints is the commit the binary was built from, so a three-day log says which code wrote its rows.
 
+## Update, 2026-12-02: phindex 0.7.0
+
+Five more versions followed within ten days, and the [manual](https://firstpair.org/books/phindex/) now describes 0.7.0. The index started as a record of what a tree holds. It can now undo a metadata edit, rename one tree to match another, and take over rows another index has already computed.
+
+### A way back from a metadata edit
+
+An editor that writes a rating, a caption or develop settings into a photo rewrites the file's small structures and carries its large blocks over unchanged: the raw strips or tiles, the embedded previews, the maker notes. phidentify 0.3.0 cuts a file along those lines into blocks and a **skeleton**, which is every byte outside the blocks. Since 0.4.0 phindex stores three things from that cut:
+
+- **`block_marks`**, a new identity: equal values mean two files hold blocks of the same lengths with the same first and last 4,096 bytes. On 249 real files compared before and after years of edits in Lightroom Classic and Photo Mechanic, it was equal in all 249. It samples each block's ends, so it is a strong hint and not proof of equal bytes.
+- **A skeleton for every content it reads.** On real files that is about 5 KB for a DNG and 10 KB for a JPEG.
+- **The SHA-256 a path had before**, whenever a run finds its content changed.
+
+With those, `phindex restore` rebuilds a file as it was before the edit, from the edited file: the old skeleton, with the blocks taken from the file as it is now. What it writes is checked against the old SHA-256. The limits are plain. The skeleton must exist before the edit, so a file is protected from the run that first indexes it. A block the edit destroyed, such as a regenerated preview, cannot be brought back this way. Skeletons are never removed, which for a library of 1.7 million files is of the order of 15 GB in the index.
+
+An index written by 0.2.0 or 0.3.0 is upgraded from each file's structures, without reading any file in full. Where a [DNG Compare](https://firstpair.org/books/dng-compare/) archive already keeps skeletons of the same contents, `import-skeletons` copies them and opens no file at all.
+
+### Renaming a tree to match another
+
+An alignment often shows two trees holding the same pictures under different names: a shoot moved to another folder in one of them, or its files renamed. `phindex conform` (0.5.0) gives the right tree's aligned files the names they have on the left. It is the first command that changes an indexed tree, and it changes only names.
+
+It works in three steps. `plan` reads an alignment report and the index, touches nothing, and writes the renames for review; `--limit N` makes a trial plan of a few units. `apply` renames in place with the system's rename call and never copies, writing each rename to a journal before making it. `undo` replays the journal backwards. A unit is renamed whole or not at all, and one that is not plainly safe, because it is split, duplicated or its destination is taken, is listed with the reason and left alone. The index rows move with the files, so the next run reads nothing again.
+
+### Setting aside what the other tree lacks
+
+After `conform`, what remains is the files one tree has that the other does not. `phindex diff` (0.6.0) reads two indexes, opens no file, and gives every file of the left tree a state: the same path with the same bytes, the same path with the same image, a copy held elsewhere, a variant with other metadata, or held nowhere else. `phindex mv` then moves a listed set to another folder, by renaming, with the index following and a journal for `mv undo`. Once the files without a path on the right are moved away, the left tree is a subset of the right one. The state column says, before anything moves, whether each file's content is safe in the other tree.
+
+### Rows for files a synchronizer copied
+
+After a synchronizer has copied files from one indexed tree into another, every copy is new to the receiving index, and an ordinary run would read each in full. `phindex adopt` (0.7.0) takes the rows from the sending tree's index instead. Where the file at the same relative path has the size and modification time the other index recorded, the row is written with every identity, the metadata record and the skeleton, and no file of either tree is opened. Half a terabyte of copies is indexed in the time it takes to stat them. The evidence is path, size and modification time, which is the same trust an incremental run already places in them; `adopt` hashes nothing to confirm it.
+
+Smaller things: `align` now reports progress while it works, and image pairs that are only unit partners go to their own list instead of the comparison lists.
+
 *Colophon: written by Alexy Khrabrov with Claude as co-author. The ideas are Alexy's; Claude wrote the text and the code with him.*
